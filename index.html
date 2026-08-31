@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NewsAlert — Ultimele Știri</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #0f172a;
+    color: #e2e8f0;
+    line-height: 1.5;
+    padding-bottom: 40px;
+  }
+  .container { max-width: 850px; margin: 0 auto; padding: 0 16px; }
+  .header {
+    background: #1e293b;
+    border-bottom: 1px solid #334155;
+    padding: 16px 0;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+  .header .container { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+  .header h1 { font-size: 1.4rem; color: #f8fafc; }
+  #status { font-size: 0.8rem; color: #94a3b8; }
+  .btn-refresh {
+    background: #2563eb; color: white; border: none;
+    padding: 8px 16px; border-radius: 6px; font-weight: 600; cursor: pointer;
+  }
+  .btn-refresh:disabled { background: #475569; cursor: not-allowed; }
+  #news-container { margin-top: 20px; display: flex; flex-direction: column; gap: 10px; }
+  .loading { text-align: center; padding: 40px 0; color: #94a3b8; }
+  .news-card {
+    background: #1e293b; border: 1px solid #334155; border-radius: 8px;
+    padding: 14px 18px; cursor: pointer;
+  }
+  .news-card:hover { border-color: #3b82f6; }
+  .news-header { display: flex; gap: 14px; align-items: flex-start; }
+  .news-number { font-weight: 800; color: #38bdf8; min-width: 28px; }
+  .news-main { flex-grow: 1; }
+  .news-title { font-size: 1rem; font-weight: 600; color: #f1f5f9; margin-bottom: 6px; }
+  .news-meta { display: flex; gap: 10px; font-size: 0.78rem; color: #94a3b8; flex-wrap: wrap; }
+  .news-source { font-weight: 600; color: #cbd5e1; }
+  .news-badge { background: #334155; padding: 2px 6px; border-radius: 4px; }
+  .news-body { display: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid #334155; }
+  .news-card.expanded .news-body { display: block; }
+  .news-desc { font-size: 0.9rem; color: #cbd5e1; margin-bottom: 12px; }
+  .btn-link { color: #38bdf8; text-decoration: none; font-size: 0.85rem; font-weight: 600; }
+  .btn-link:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+
+<header class="header">
+  <div class="container">
+    <h1>NewsAlert — Ultimele Știri</h1>
+    <span id="status">Se inițializează...</span>
+    <button id="btn-refresh" class="btn-refresh">Actualizează acum</button>
+  </div>
+</header>
+
+<main class="container">
+  <div id="news-container">
+    <div class="loading">Se preiau ultimele știri...</div>
+  </div>
+</main>
+
+<script>
+// Lista de surse, embedded direct in fisier (fara fisiere externe)
+const SURSE_RSS = [
+  { nume: "Digi24", url: "https://www.digi24.ro/rss", regiune: "România" },
+  { nume: "HotNews", url: "https://www.hotnews.ro/rss", regiune: "România" },
+  { nume: "G4Media", url: "https://www.g4media.ro/feed", regiune: "România" },
+  { nume: "Mediafax", url: "https://www.mediafax.ro/rss/", regiune: "România" },
+  { nume: "PressOne", url: "https://pressone.ro/feed", regiune: "România" },
+  { nume: "BBC World", url: "https://feeds.bbci.co.uk/news/world/rss.xml", regiune: "Global" },
+  { nume: "AFP / Yahoo News", url: "https://news.yahoo.com/rss/world", regiune: "Global" },
+  { nume: "Al Jazeera", url: "https://www.aljazeera.com/xml/rss/all.xml", regiune: "Orientul Mijlociu" },
+  { nume: "DW News", url: "https://rss.dw.com/rdf/rss-en-world", regiune: "Europa" },
+  { nume: "France 24", url: "https://www.france24.com/en/rss", regiune: "Europa" },
+  { nume: "NY Times World", url: "https://rss.nytimes.com/services/xml/rss/nyt/World.xml", regiune: "Global" },
+  { nume: "Sky News World", url: "https://feeds.skynews.com/feeds/rss/world.xml", regiune: "Global" },
+  { nume: "CBC News", url: "https://www.cbc.ca/cmlink/rss-world", regiune: "Canada" },
+  { nume: "MercoPress", url: "https://en.mercopress.com/rss/", regiune: "America Latină" },
+  { nume: "Middle East Eye", url: "https://www.middleeasteye.net/rss", regiune: "Orientul Mijlociu" },
+  { nume: "Times of India", url: "https://timesofindia.indiatimes.com/rssfeedstopstories.cms", regiune: "India" },
+  { nume: "TechCrunch", url: "https://techcrunch.com/feed/", regiune: "Tech" },
+  { nume: "USGS Earthquakes", url: "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_month.atom", regiune: "Seisme" }
+];
+
+function cleanHTML(str) {
+  if (!str) return "Fără descriere disponibilă.";
+  const tmp = document.createElement("DIV");
+  tmp.innerHTML = str;
+  return (tmp.textContent || tmp.innerText || "").trim().replace(/\s+/g, " ");
+}
+
+function parseDate(str) {
+  if (!str) return 0;
+  const t = new Date(str).getTime();
+  return isNaN(t) ? 0 : t;
+}
+
+function timeAgo(ts) {
+  if (!ts) return "";
+  const s = Math.floor((Date.now() - ts) / 1000);
+  if (s < 60) return "acum câteva secunde";
+  const m = Math.floor(s / 60);
+  if (m < 60) return `acum ${m} m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `acum ${h} h`;
+  return `acum ${Math.floor(h / 24)} d`;
+}
+
+// Fetch direct prin proxy CORS, cu fallback intre 3 proxy-uri diferite
+async function fetchSursa(sursa) {
+  const proxies = [
+    u => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
+    u => `https://corsproxy.io/?${encodeURIComponent(u)}`,
+    u => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`
+  ];
+
+  for (const proxyFn of proxies) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 7000);
+      const res = await fetch(proxyFn(sursa.url), { signal: controller.signal, cache: "no-store" });
+      clearTimeout(timeoutId);
+      if (!res.ok) continue;
+
+      const xmlText = await res.text();
+      const doc = new DOMParser().parseFromString(xmlText, "text/xml");
+      if (doc.querySelector("parsererror")) continue;
+
+      const items = [];
+      let count = 0;
+      for (const item of doc.querySelectorAll("item, entry")) {
+        if (count >= 15) break;
+        const title = item.querySelector("title")?.textContent;
+        if (!title) continue;
+
+        let link = item.querySelector("link")?.textContent;
+        if (!link || link.trim() === "") link = item.querySelector("link")?.getAttribute("href") || "#";
+
+        const dateStr = item.querySelector("pubDate, updated, published")?.textContent;
+        const descStr = item.querySelector("description, summary, content")?.textContent;
+
+        items.push({
+          sursa: sursa.nume,
+          regiune: sursa.regiune,
+          title: cleanHTML(title),
+          link: link.trim(),
+          timestamp: parseDate(dateStr),
+          description: cleanHTML(descStr)
+        });
+        count++;
+      }
+      if (items.length > 0) return items;
+    } catch (e) { continue; }
+  }
+  return [];
+}
+
+async function incarcaStiri() {
+  const container = document.getElementById("news-container");
+  const btn = document.getElementById("btn-refresh");
+  const status = document.getElementById("status");
+
+  btn.disabled = true;
+  status.textContent = "Se încarcă...";
+  container.innerHTML = `<div class="loading">Se preiau ultimele știri...</div>`;
+
+  const results = await Promise.all(SURSE_RSS.map(fetchSursa));
+  let allNews = results.flat();
+  allNews.sort((a, b) => b.timestamp - a.timestamp);
+  const top = allNews.slice(0, 100);
+
+  if (top.length === 0) {
+    container.innerHTML = `<div class="loading">Nu s-a putut încărca nicio știre. Reîncearcă.</div>`;
+    status.textContent = "Eroare la încărcare";
+  } else {
+    container.innerHTML = top.map((item, i) => `
+      <div class="news-card" onclick="this.classList.toggle('expanded')">
+        <div class="news-header">
+          <span class="news-number">${i + 1}</span>
+          <div class="news-main">
+            <h3 class="news-title">${item.title}</h3>
+            <div class="news-meta">
+              <span class="news-source">${item.sursa}</span>
+              <span class="news-badge">${item.regiune}</span>
+              <span class="news-time">${timeAgo(item.timestamp)}</span>
+            </div>
+          </div>
+        </div>
+        <div class="news-body">
+          <p class="news-desc">${item.description}</p>
+          <a href="${item.link}" target="_blank" rel="noopener noreferrer" class="btn-link" onclick="event.stopPropagation()">Deschide sursa completă ➔</a>
+        </div>
+      </div>
+    `).join("");
+    status.textContent = `${top.length} știri • actualizat ${new Date().toLocaleTimeString('ro-RO')}`;
+  }
+  btn.disabled = false;
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  incarcaStiri();
+  document.getElementById("btn-refresh").addEventListener("click", incarcaStiri);
+});
+</script>
+</body>
+</html>
