@@ -68,7 +68,7 @@
 </main>
 
 <script>
-// Lista de surse, embedded direct in fisier (fara fisiere externe)
+// Lista de surse
 const SURSE_RSS = [
   { nume: "Digi24", url: "https://www.digi24.ro/rss", regiune: "România" },
   { nume: "HotNews", url: "https://www.hotnews.ro/rss", regiune: "România" },
@@ -114,53 +114,32 @@ function timeAgo(ts) {
   return `acum ${Math.floor(h / 24)} d`;
 }
 
-// Fetch direct prin proxy CORS, cu fallback intre 3 proxy-uri diferite
+// Preluare prin serviciul rss2json
 async function fetchSursa(sursa) {
-  const proxies = [
-    u => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
-    u => `https://corsproxy.io/?${encodeURIComponent(u)}`,
-    u => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`
-  ];
+  const apiUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(sursa.url)}`;
 
-  for (const proxyFn of proxies) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 7000);
-      const res = await fetch(proxyFn(sursa.url), { signal: controller.signal, cache: "no-store" });
-      clearTimeout(timeoutId);
-      if (!res.ok) continue;
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(apiUrl, { signal: controller.signal });
+    clearTimeout(timeoutId);
 
-      const xmlText = await res.text();
-      const doc = new DOMParser().parseFromString(xmlText, "text/xml");
-      if (doc.querySelector("parsererror")) continue;
+    if (!res.ok) return [];
 
-      const items = [];
-      let count = 0;
-      for (const item of doc.querySelectorAll("item, entry")) {
-        if (count >= 15) break;
-        const title = item.querySelector("title")?.textContent;
-        if (!title) continue;
+    const data = await res.json();
+    if (data.status !== "ok" || !Array.isArray(data.items)) return [];
 
-        let link = item.querySelector("link")?.textContent;
-        if (!link || link.trim() === "") link = item.querySelector("link")?.getAttribute("href") || "#";
-
-        const dateStr = item.querySelector("pubDate, updated, published")?.textContent;
-        const descStr = item.querySelector("description, summary, content")?.textContent;
-
-        items.push({
-          sursa: sursa.nume,
-          regiune: sursa.regiune,
-          title: cleanHTML(title),
-          link: link.trim(),
-          timestamp: parseDate(dateStr),
-          description: cleanHTML(descStr)
-        });
-        count++;
-      }
-      if (items.length > 0) return items;
-    } catch (e) { continue; }
+    return data.items.slice(0, 15).map(item => ({
+      sursa: sursa.nume,
+      regiune: sursa.regiune,
+      title: cleanHTML(item.title),
+      link: (item.link || "#").trim(),
+      timestamp: parseDate(item.pubDate),
+      description: cleanHTML(item.description || item.content)
+    }));
+  } catch (e) {
+    return [];
   }
-  return [];
 }
 
 async function incarcaStiri() {
